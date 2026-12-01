@@ -301,3 +301,10 @@ header h1{font-size:30px;line-height:1.2;margin:0;font-weight:750}
 .group-note-head{position:relative;text-align:center;padding:6px 36px 12px;border-bottom:1px solid #c8cbd0;min-height:42px}
 #groupNoteClose{right:0;bottom:6px}
 #groupNoteText{white-space:pre-wrap;overflow-wrap:anywhere;padding-top:12px;font-size:16px;line-height:1.4}
+
+/* v43: full names, narrow centered result columns */
+.group-report-table tbody td:first-child{text-align:left;padding-left:3mm;overflow-wrap:normal;word-break:normal;hyphens:auto}
+.group-report-table th:nth-child(3){white-space:normal;line-height:1.05}
+.group-report-table .group-note-icon{width:24px}
+
+#overlay.group-report-overlay #formBody{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
