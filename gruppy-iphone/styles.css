@@ -309,8 +309,8 @@ header h1{font-size:30px;line-height:1.2;margin:0;font-weight:750}
 
 #overlay.group-report-overlay #formBody{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
 
-/* v44: muted names until each report is resolved; restore existing role colors. */
-#members .member-row.loading-tone .member-name{color:#929da8}
+/* v45: muted names until each report is resolved; restore existing role colors. */
+#members .member-row.loading-tone .member-name{color:#bdc6cf}
 #members .member-row.tone-reveal .member-name{animation:resolve-name-color .48s ease both}
-@keyframes resolve-name-color{from{color:#929da8}}
+@keyframes resolve-name-color{from{color:#bdc6cf}}
 @media(prefers-reduced-motion:reduce){#members .member-row.tone-reveal .member-name{animation:none}}
