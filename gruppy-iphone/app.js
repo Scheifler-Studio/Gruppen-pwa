@@ -23,7 +23,7 @@ function applyPendingContacts(){
   if(member)Object.assign(member,entry.data,{id:entry.memberId});
  }
 }
-function cacheSnapshot(){try{localStorage.setItem(SNAPSHOT_KEY,JSON.stringify({token:settings.token,members,reports,order,group,person,myRole,month:$('month').value}))}catch{}}
+function cacheSnapshot(){try{localStorage.setItem(SNAPSHOT_KEY,JSON.stringify({token:settings.token,members,reports,order,group,person,myRole,month:$('month').value,availableMonths,loadedMonth}))}catch{}}
 function permanentContactError(err){return /недействител|отозван|не найден|не подтвержден|нет прав|доступ запрещ|некоррект|укажи фамилию|нужны имя|превышен предел|invalid|permission|registration|auth/i.test(String(err?.message||''))}
 async function flushContactOutbox(){
  if(sendingContacts||!settings.token||!contactOutbox.length||!navigator.onLine)return;
@@ -68,6 +68,7 @@ const serviceTypes=['APV','HPV','HPV-30','HPV-60','HPV-90','V','UV'];
 const months=['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 function prevMonth(){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-1);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`}
 $('month').value=prevMonth();
+let availableMonths=null,loadedMonth='',calendarPeriod=prevMonth(),refreshAgain=false;
 const show=id=>{for(const x of ['login','pending','active'])$(x).hidden=x!==id;const el=document.querySelector('.screen');el.classList.remove('login-mode','pending-mode','active-mode');el.classList.add(id+'-mode')};
 let noticeTimer=null;
 function notice(s){$('notice').textContent=s;$('notice').hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>$('notice').hidden=true,4500)}
@@ -76,11 +77,14 @@ let bridgeInitialized=false;
 function connectBridge(){if(!bridgeInitialized){GoogleBridge.connect(APP_SCRIPT_URL);bridgeInitialized=true}}
 function phoneCall(action,payload={}){connectBridge();return GoogleBridge.call(action,payload,settings.token||'')}
 const maxMonth=()=>prevMonth();
+function monthAvailable(m){return /^\d{4}-(0[1-9]|1[0-2])$/.test(m)&&m>='2026-01'&&m<=prevMonth()&&(m===prevMonth()||availableMonths===null||availableMonths.includes(m)||outbox.some(x=>x.data.month===m))}
+function selectMonth(m){if(!monthAvailable(m))return; if(m!==$('month').value){$('month').value=m;reports=[];loadedMonth='';reorderMode=false;render();}refresh();}
+function checkMonthRollover(){const now=prevMonth();if(now!==calendarPeriod){calendarPeriod=now;closeSheet();selectMonth(now)}}
 const monthText=m=>{const a=/^(\d{4})-(\d{2})$/.exec(m||'');return a?`${a[1]} · ${months[Number(a[2])-1]}`:'—'};
 function statusFor(m){const queued=outbox.find(x=>x.data.memberId===m.id&&x.data.month===$('month').value);if(queued)return {cls:'pending',glyph:'',label:reportErrors[reportKey(queued.data)]?'Ошибка отправки отчёта: '+reportErrors[reportKey(queued.data)]:'Отчёт на телефоне, ожидает подтверждения сервера'};const report=reports.find(x=>x.memberId===m.id);if(report)return {cls:'done',glyph:'✓',label:'Отчёт сохранён'};const now=new Date();const day=now.getDate();const isLatest=$('month').value===prevMonth();if(isLatest&&day>15)return {cls:'late',glyph:'−',label:'Отчёт просрочен'};if(isLatest&&day>10)return {cls:'warn',glyph:'−',label:'Отчёт ожидается'};return {cls:'empty',glyph:'',label:'Нет отчёта'}}
 function updateCalendarIcon(){const now=new Date(),abbr=['ЯНВ','ФЕВ','МАР','АПР','МАЙ','ИЮН','ИЮЛ','АВГ','СЕН','ОКТ','НОЯ','ДЕК'];$('todayMonth').textContent=abbr[now.getMonth()];$('todayDay').textContent=String(now.getDate())}
 function updatePeriod(){const m=$('month').value;$('periodLabel').innerHTML='<span class="period-year">'+esc(m.slice(0,4))+'</span><span class="period-month">'+esc(months[Number(m.slice(5))-1]||'')+'</span>';updateCalendarIcon();renderMonthChoices()}
-function renderMonthChoices(){const active=prevMonth(),lastYear=Math.max(2026,Number(active.slice(0,4)));let html='';for(let year=2026;year<=lastYear;year++){html+=`<div class="month-year">${year}</div><div class="month-grid">`;for(let i=0;i<12;i++){const key=`${year}-${String(i+1).padStart(2,'0')}`,available=key===active;html+=`<button type="button" data-period="${key}" ${available?'':'disabled'} class="${available?'current':''}" aria-label="${months[i]} ${year}${available?'':' — недоступно'}">${months[i]}</button>`}html+='</div>'} $('monthChoices').innerHTML=html}
+function renderMonthChoices(){const active=prevMonth(),lastYear=Math.max(2026,Number(active.slice(0,4)));let html='';for(let year=2026;year<=lastYear;year++){html+=`<div class="month-year">${year}</div><div class="month-grid">`;for(let i=0;i<12;i++){const key=`${year}-${String(i+1).padStart(2,'0')}`,available=monthAvailable(key);html+=`<button type="button" data-period="${key}" ${available?'':'disabled'} class="${key===$('month').value?'current':''}" aria-label="${months[i]} ${year}${available?'':' — недоступно'}">${months[i]}</button>`}html+='</div>'} $('monthChoices').innerHTML=html}
 function render(){
  updatePeriod();$('groupName').textContent=group;
  const collator=new Intl.Collator(['ru','de','en'],{sensitivity:'base'});
@@ -97,19 +101,20 @@ function render(){
  const day=new Date().getDate();
  $('members').innerHTML=all.map((m,i)=>{
   const state=stateById.get(m.id),role=m.role==='leader'?'leader':m.role==='assistant'?'assistant':'';
-  const rowTone=(state.cls==='done'||state.cls==='pending')?'reported':day<=10?'waiting':'overdue';
+  const rowTone=(state.cls==='done'||state.cls==='pending')?'reported':$('month').value!==prevMonth()||day<=10?'waiting':'overdue';
   const suffix='';
   return `<div class="member-row ${rowTone}" data-member="${esc(m.id)}" title="${esc(state.label+suffix)}"><div class="member-details"><span class="member-names"><span class="member-name ${role}">${esc(m.lastName)} ${esc(m.firstName)}</span></span>${showContactStatus(m.id)}${reportSyncIndicator(m)}<button type="button" class="member-action" data-edit="${esc(m.id)}" aria-label="Внести отчёт: ${esc(m.lastName)} ${esc(m.firstName)}"><span aria-hidden="true">•••</span></button></div>${reorderMode?`<div class="order-buttons"><button data-up="${esc(m.id)}" ${i===0?'disabled':''} aria-label="Выше">↑</button><button data-down="${esc(m.id)}" ${i===all.length-1?'disabled':''} aria-label="Ниже">↓</button></div>`:''}</div>`;
  }).join('')||'<div class="empty">В группе пока нет участников.</div>';
 }
 
-async function refresh(){if(!settings.token){show('login');return}if(refreshing)return;refreshing=true;try{
- const d=await phoneCall('phoneBootstrap',{month:$('month').value});
+async function refresh(){if(!settings.token){show('login');return}if(refreshing){refreshAgain=true;return}refreshing=true;const requestedMonth=$('month').value;try{
+ const d=await phoneCall('phoneBootstrap',{month:requestedMonth});
+ if(requestedMonth!==$('month').value){refreshAgain=true;return}
  if(d.status==='pending'){show('pending');$('pendingText').textContent='Ваш код отправлен. В ближайшее время заявка будет рассмотрена.';return}
  if(d.status==='rejected'){settings.token='';save();show('login');notice('Регистрация отклонена. Обратитесь к секретарю.');return}
  if(d.status!=='approved')throw Error('Нет подтверждения регистрации');
- members=Array.isArray(d.members)?d.members:[];applyPendingContacts();reports=Array.isArray(d.reports)?d.reports:[];order=Array.isArray(d.order)?d.order:[];group=d.group||'';person=d.person||'';myRole=d.role||'';try{localStorage.setItem(SNAPSHOT_KEY,JSON.stringify({token:settings.token,members,reports,order,group,person,myRole,month:$('month').value}))}catch(e){console.warn('Кэш недоступен',e)}show('active');render();showMonthlyReminder();flushContactOutbox();flushOutbox();flushReminderAcks();decemberReminder();
- }catch(e){if(/недействител|отозван|не найден|отклонен|отклонён|Регистрация удалена/i.test(e.message)){settings.token='';save();show('login');notice(e.message)}else {if(members.length||!$('active').hidden){show('active');render();notice('Нет интернета. Данные доступны, отчёты будут отправлены при подключении.')}else notice('Нет связи с Google Drive: '+e.message)}}finally{refreshing=false}}
+ members=Array.isArray(d.members)?d.members:[];applyPendingContacts();reports=Array.isArray(d.reports)?d.reports.filter(r=>r.month===requestedMonth):[];loadedMonth=requestedMonth;availableMonths=Array.isArray(d.availableMonths)?d.availableMonths.filter(m=>/^\d{4}-(0[1-9]|1[0-2])$/.test(m)):null;order=Array.isArray(d.order)?d.order:[];group=d.group||'';person=d.person||'';myRole=d.role||'';try{localStorage.setItem(SNAPSHOT_KEY,JSON.stringify({token:settings.token,members,reports,order,group,person,myRole,month:$('month').value,availableMonths,loadedMonth}))}catch(e){console.warn('Кэш недоступен',e)}show('active');render();showMonthlyReminder();flushContactOutbox();flushOutbox();flushReminderAcks();decemberReminder();
+ }catch(e){if(/недействител|отозван|не найден|отклонен|отклонён|Регистрация удалена/i.test(e.message)){settings.token='';save();show('login');notice(e.message)}else {if(members.length||!$('active').hidden){show('active');render();notice('Нет интернета. Данные доступны, отчёты будут отправлены при подключении.')}else notice('Нет связи с сервером QNAP: '+e.message)}}finally{refreshing=false;if(refreshAgain){refreshAgain=false;refresh()}}}
 function showMonthlyReminder(){const now=new Date(),monthKey=`${now.getFullYear()}-${now.getMonth()+1}`;if(now.getDate()!==1||now.getHours()<10)return;
  if(localStorage.getItem('gruppen-month-reminder')===monthKey)return;
  localStorage.setItem('gruppen-month-reminder',monthKey);$('monthReminder').hidden=false;
@@ -125,7 +130,7 @@ function reportKey(data){return String(data.memberId)+'|'+String(data.month)}
 function reportSyncIndicator(m){
  const entry=outbox.find(x=>x.data.memberId===m.id&&x.data.month===$('month').value);
  if(entry){const error=reportErrors[reportKey(entry.data)];return `<span class="report-sync ${error?'is-error':'is-sending'}" role="status" title="${esc(error||'Отчёт ждёт подтверждения сервера')}">${error?'!':'<span class="report-spinner"></span>'}</span>`}
- const stamp=reportSuccess.get(m.id);
+ const stamp=reportSuccess.get(reportKey({memberId:m.id,month:$('month').value}));
  if(stamp&&Date.now()-stamp<5000)return '<span class="report-sync is-success" role="status" title="Отчёт подтверждён сервером">✓</span>';
  return '';
 }
@@ -151,10 +156,10 @@ async function flushOutbox(){
     if(entry.data.month===$('month').value&&!outbox.some(x=>x.data.memberId===entry.data.memberId&&x.data.month===entry.data.month)){
      reports=reports.filter(r=>r.memberId!==entry.data.memberId);
      reports.push({...entry.data,updatedAt:new Date().toISOString()});
-     try{localStorage.setItem(SNAPSHOT_KEY,JSON.stringify({token:settings.token,members,reports,order,group,person,myRole,month:$('month').value}))}catch{}
+     try{localStorage.setItem(SNAPSHOT_KEY,JSON.stringify({token:settings.token,members,reports,order,group,person,myRole,month:$('month').value,availableMonths,loadedMonth}))}catch{}
     }
-    reportSuccess.set(entry.data.memberId,Date.now());render();
-    setTimeout(()=>{if(Date.now()-(reportSuccess.get(entry.data.memberId)||0)>=4900){reportSuccess.delete(entry.data.memberId);render()}},5100);
+    reportSuccess.set(key,Date.now());render();
+    setTimeout(()=>{if(Date.now()-(reportSuccess.get(key)||0)>=4900){reportSuccess.delete(key);render()}},5100);
    }catch(err){
     const msg=String(err?.message||'Неизвестная ошибка');
     if(rejectedReportError(err)){
@@ -174,18 +179,19 @@ function loadOfflineSnapshot(){
  try{
   const d=JSON.parse(localStorage.getItem(SNAPSHOT_KEY)||'null');
   if(!d||d.token!==settings.token||!Array.isArray(d.members))return false;
-  members=d.members;reports=Array.isArray(d.reports)?d.reports:[];
+  members=d.members;availableMonths=Array.isArray(d.availableMonths)?d.availableMonths:null;loadedMonth=(d.loadedMonth===undefined?d.month:d.loadedMonth)===$('month').value?$('month').value:'';reports=loadedMonth&&Array.isArray(d.reports)?d.reports.filter(r=>r.month===loadedMonth):[];
   order=Array.isArray(d.order)?d.order:[];group=d.group||'';person=d.person||'';myRole=d.myRole||'';
   applyPendingContacts();show('active');render();decemberReminder();return true;
  }catch{return false}
 }
 
-function editReport(m){if($('month').value!==prevMonth()){$('month').value=prevMonth();render()}const r=outbox.find(x=>x.data.memberId===m.id&&x.data.month===$('month').value)?.data||reports.find(x=>x.memberId===m.id)||{},category=r.category||m.effectiveCategory||m.category||'APV';openSheet(m.lastName+' '+m.firstName,`<form id="reportForm"><div class="report-period">${esc(monthText($('month').value))}</div><div class="report-inline-fields"><label class="report-service-field">Вид служения<select name="category">${serviceTypes.map(x=>`<option ${x===category?'selected':''}>${x}</option>`).join('')}</select></label><div class="report-value-field"><label id="hoursField">Часы<select name="hours">${options(0,999,r.hours??0)}</select></label><label id="answerField" hidden>Ответ<select name="answer" class="answer-select"><option value="" ${!r.answer?'selected':''} disabled>Выбрать</option><option value="yes" ${r.answer==='yes'?'selected':''}>Да</option><option value="no" ${r.answer==='no'?'selected':''}>Нет</option></select></label></div><label class="report-studies-field">Изучения<select name="studies">${options(0,10,r.studies??0)}</select></label></div><label>Примечание<textarea name="note" maxlength="3000" placeholder="Заметка">${esc(r.note||'')}</textarea></label><div id="error" class="error" hidden></div><button class="primary" type="submit">Сохранить</button></form>`);
- const form=$('reportForm');function mode(){const hours=['APV','HPV','HPV-30','HPV-60','HPV-90'].includes(form.elements.category.value);$('hoursField').hidden=!hours;$('answerField').hidden=hours}form.elements.category.onchange=mode;mode();
+function editReport(m){const selectedMonth=$('month').value;if(loadedMonth!==selectedMonth&&!outbox.some(x=>x.data.memberId===m.id&&x.data.month===selectedMonth)){notice('Отчёты за выбранный месяц ещё не загружены');return}const r=outbox.find(x=>x.data.memberId===m.id&&x.data.month===$('month').value)?.data||reports.find(x=>x.memberId===m.id&&x.month===selectedMonth)||{},category=r.category||m.effectiveCategory||m.category||'APV';openSheet(m.lastName+' '+m.firstName,`<form id="reportForm"><div class="report-period">${esc(monthText($('month').value))}</div><div class="report-inline-fields"><label class="report-service-field">Вид служения<select name="category">${serviceTypes.map(x=>`<option ${x===category?'selected':''}>${x}</option>`).join('')}</select></label><div class="report-value-field"><label id="hoursField">Часы<select name="hours">${options(0,999,r.hours??0)}</select></label><label id="answerField" hidden>Ответ<select name="answer" class="answer-select"><option value="" ${!r.answer?'selected':''} disabled>Выбрать</option><option value="yes" ${r.answer==='yes'?'selected':''}>Да</option><option value="no" ${r.answer==='no'?'selected':''}>Нет</option></select></label></div><label class="report-studies-field">Изучения<select name="studies">${options(0,10,r.studies??0)}</select></label></div><label>Примечание<textarea name="note" maxlength="3000" placeholder="Заметка">${esc(r.note||'')}</textarea></label><div id="error" class="error" hidden></div><button class="primary" type="submit">Сохранить</button></form>`);
+ const form=$('reportForm');const historical=selectedMonth!==prevMonth();function mode(){const hours=['APV','HPV','HPV-30','HPV-60','HPV-90'].includes(form.elements.category.value);$('hoursField').hidden=!hours;$('answerField').hidden=hours}form.elements.category.onchange=mode;mode();
  const answerSelect=form.elements.answer;
  function updateAnswerPlaceholder(){answerSelect.classList.toggle('answer-placeholder',!answerSelect.value)}
  answerSelect.addEventListener('change',updateAnswerPlaceholder);updateAnswerPlaceholder();
- form.onsubmit=e=>{e.preventDefault();const f=e.currentTarget,submit=f.querySelector('button[type=submit]');if(submit.disabled)return;submit.disabled=true;const data={memberId:m.id,month:$('month').value,category:f.elements.category.value,hours:Number(f.elements.hours.value),answer:f.elements.answer.value,studies:Number(f.elements.studies.value),note:f.elements.note.value};if(['V','UV'].includes(data.category)&&!['yes','no'].includes(data.answer)){submit.disabled=false;$('error').textContent='Для V и UV необходимо выбрать «Да» или «Нет»';$('error').hidden=false;return}delete reportErrors[reportKey(data)];saveReportErrors();outbox=outbox.filter(x=>!(x.data.memberId===data.memberId&&x.data.month===data.month));outbox.push({id:String(Date.now())+'-'+Math.random().toString(36).slice(2),data,failed:false});saveOutbox();closeSheet();render();notice(navigator.onLine?'Сохранено на телефоне. Отправляем в Google Drive…':'Сохранено на телефоне. Отправим при появлении интернета.');if(navigator.onLine)flushOutbox()}}
+ if(historical){if(!r.memberId){openSheet(m.lastName+' '+m.firstName,`<div class="report-period">${esc(monthText(selectedMonth))}</div><p>За этот месяц отчёт отсутствует.</p>`);return}for(const el of form.querySelectorAll('select,textarea'))el.disabled=true;form.querySelector('button[type=submit]').hidden=true;form.onsubmit=e=>e.preventDefault();return;}
+ form.onsubmit=e=>{e.preventDefault();if(selectedMonth!==prevMonth()||selectedMonth!==$('month').value){closeSheet();notice('Отчётный период изменился');return}const f=e.currentTarget,submit=f.querySelector('button[type=submit]');if(submit.disabled)return;submit.disabled=true;const data={memberId:m.id,month:selectedMonth,category:f.elements.category.value,hours:Number(f.elements.hours.value),answer:f.elements.answer.value,studies:Number(f.elements.studies.value),note:f.elements.note.value};if(['V','UV'].includes(data.category)&&!['yes','no'].includes(data.answer)){submit.disabled=false;$('error').textContent='Для V и UV необходимо выбрать «Да» или «Нет»';$('error').hidden=false;return}delete reportErrors[reportKey(data)];saveReportErrors();outbox=outbox.filter(x=>!(x.data.memberId===data.memberId&&x.data.month===data.month));outbox.push({id:String(Date.now())+'-'+Math.random().toString(36).slice(2),data,failed:false});saveOutbox();closeSheet();render();notice(navigator.onLine?'Сохранено на телефоне. Отправляем на сервер QNAP…':'Сохранено на телефоне. Отправим при появлении интернета.');if(navigator.onLine)flushOutbox()}}
 const contactFields=['firstName','lastName'];
 function memberFormHtml(m){
  const val=k=>esc(m?.[k]||'');
@@ -237,7 +243,7 @@ function setDigits(text,start=0){const numbers=String(text||'').replace(/\D/g,''
 digits.forEach((field,i)=>{field.addEventListener('input',()=>{const v=field.value.replace(/\D/g,'');field.value='';setDigits(v,i);if(!v)joinedCode.value=digits.map(x=>x.value).join('')});field.addEventListener('paste',e=>{const v=e.clipboardData?.getData('text')||'';if(/\d/.test(v)){e.preventDefault();setDigits(v,i)}});field.addEventListener('keydown',e=>{if(e.key==='Backspace'){if(field.value)field.value='';else if(i>0){digits[i-1].value='';digits[i-1].focus()}joinedCode.value=digits.map(x=>x.value).join('');e.preventDefault()}else if(e.key==='ArrowLeft'&&i>0){e.preventDefault();digits[i-1].focus()}else if(e.key==='ArrowRight'&&i<3){e.preventDefault();digits[i+1].focus()}});field.addEventListener('focus',()=>field.select())});
 $('loginForm').onsubmit=async e=>{e.preventDefault();if(requesting)return;const code=digits.map(x=>x.value).join('');if(!/^\d{4}$/.test(code)){notice('Введите все четыре цифры кода');digits.find(x=>!x.value)?.focus();return}requesting=true;const btn=$('loginForm').querySelector('button');btn.disabled=true;show('pending');$('pendingText').textContent='Отправляем ваш код…';try{const a=await phoneCall('phoneRegister',{code});settings.token=a.token;save();$('pendingText').textContent='Ваш код отправлен. В ближайшее время заявка будет рассмотрена.';refresh()}catch(ex){show('login');notice(ex.message)}finally{requesting=false;btn.disabled=false}};
 $('check').onclick=refresh;$('calendarToggle').onclick=()=>{$('monthPanel').hidden=!$('monthPanel').hidden;$('groupSettings').hidden=true};
-$('monthChoices').onclick=e=>{const b=e.target.closest('[data-period]');if(!b||b.disabled||b.dataset.period!==prevMonth())return;$('month').value=b.dataset.period;$('monthPanel').hidden=true;refresh()};
+$('monthChoices').onclick=e=>{const b=e.target.closest('[data-period]');if(!b||b.disabled||!monthAvailable(b.dataset.period))return;$('monthPanel').hidden=true;selectMonth(b.dataset.period)};
 $('gear').onclick=()=>{$('groupSettings').hidden=!$('groupSettings').hidden;$('monthPanel').hidden=true};
 $('addMember').onclick=addMember;
 $('editContacts').onclick=()=>chooseMember('edit');$('viewContacts').onclick=()=>chooseMember('view');$('reorderToggle').onclick=()=>{reorderMode=!reorderMode;$('reorderToggle').textContent=reorderMode?'Завершить изменение порядка':'Изменить порядок участников';$('groupSettings').hidden=true;render()};
@@ -272,7 +278,7 @@ $('members').addEventListener('touchstart',e=>{const row=e.target.closest('[data
 $('members').addEventListener('touchend',e=>{if(!touchStart||!e.changedTouches.length)return;const end=e.changedTouches[0],dx=end.clientX-touchStart.x,dy=end.clientY-touchStart.y,id=touchStart.id;touchStart=null;if(dx<-85&&Math.abs(dy)<50){const m=members.find(x=>x.id===id);if(m)removeMember(m)}},{passive:true});
 $('members').onclick=async e=>{const retry=e.target.closest('[data-retry-contact]');if(retry){const id=retry.dataset.retryContact;contactErrors.delete(id);render();notice('Откройте участника и повторите сохранение');return}const edit=e.target.closest('[data-edit]'),up=e.target.closest('[data-up]'),down=e.target.closest('[data-down]');if(edit&&!reorderMode){const m=members.find(x=>x.id===edit.dataset.edit);if(m)editReport(m);return}if(up||down){const id=up?.dataset.up||down.dataset.down;const sorted=members.slice().sort((a,b)=>{const ai=order.indexOf(a.id),bi=order.indexOf(b.id);return (ai<0?9999:ai)-(bi<0?9999:bi)});const index=sorted.findIndex(m=>m.id===id),next=index+(up?-1:1);if(next<0||next>=sorted.length)return;[sorted[index],sorted[next]]=[sorted[next],sorted[index]];const ids=sorted.map(m=>m.id);try{await phoneCall('phoneReorder',{ids});order=ids;render()}catch(ex){notice(ex.message)}}};
 $('close').onclick=closeSheet;$('overlay').onclick=e=>{if(e.target===$('overlay'))closeSheet()};
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js?v=36',{updateViaCache:'none'}).catch(()=>{});
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js?v=37',{updateViaCache:'none'}).catch(()=>{});
 connectBridge();checkAppUpdate(false);if(settings.token){loadOfflineSnapshot();if(navigator.onLine){flushContactOutbox();refresh()}else notice('Работа без интернета: новые отчёты сохраняются на телефоне.')}else show('login');
 let phoneNetworkRecovery=false;
 function recoverPhoneConnection(){
@@ -283,5 +289,5 @@ function recoverPhoneConnection(){
 }
 window.addEventListener('online',()=>{notice('Соединение восстановлено. Синхронизируем данные…');recoverPhoneConnection()});
 setInterval(()=>{if(settings.token&&!document.hidden&&$('overlay').hidden&&navigator.onLine){if(contactOutbox.length&&(!contactSendFailedAt||Date.now()-contactSendFailedAt>60000))flushContactOutbox();if(outbox.length){if(!lastSendErrorAt||Date.now()-lastSendErrorAt>60000)flushOutbox()}else if(!contactOutbox.length)refresh()}},30000);
-setInterval(()=>{if(settings.token&&!document.hidden&&!$('active').hidden){showMonthlyReminder();decemberReminder();flushReminderAcks()}},60000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){decemberReminder();flushReminderAcks();checkAppUpdate(false);if(settings.token&&navigator.onLine){refresh();flushOutbox();flushContactOutbox()}}});
+setInterval(()=>{if(settings.token&&!document.hidden&&!$('active').hidden){checkMonthRollover();showMonthlyReminder();decemberReminder();flushReminderAcks()}},60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkMonthRollover();decemberReminder();flushReminderAcks();checkAppUpdate(false);if(settings.token&&navigator.onLine){refresh();flushOutbox();flushContactOutbox()}}});
