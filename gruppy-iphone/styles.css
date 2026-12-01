@@ -280,3 +280,24 @@ header h1{font-size:30px;line-height:1.2;margin:0;font-weight:750}
 .report-progress{max-height:120px;overflow:hidden;opacity:1;transition:opacity .25s ease,max-height .28s ease,padding .28s ease,border-bottom-color .28s}
 .report-progress.closing{max-height:0;opacity:0;padding-top:0;padding-bottom:0;border-bottom-width:0}
 @media(prefers-reduced-motion:reduce){#members .member-row.tone-reveal{animation:none}.report-progress{transition:none}}
+
+/* v42: native system type, larger names without increasing the normal row height. */
+#members .member-row .member-name{font-size:clamp(21px,calc(4.9vw + 4px),26px);font-weight:400;line-height:1.04}
+#gear svg{width:32px;height:32px;flex:none}
+#overlay.group-report-overlay{background:#eff0f2;align-items:stretch;color:#30343b;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif}
+#overlay.group-report-overlay .sheet{max-width:none;max-height:none;height:100%;height:100dvh;border-radius:0;background:#eff0f2;padding:0 0 env(safe-area-inset-bottom);display:flex;flex-direction:column;overflow:hidden}
+#overlay.group-report-overlay .sheet-head{flex:none;position:relative;display:flex;justify-content:center;align-items:center;background:transparent;color:#30343b;padding:calc(env(safe-area-inset-top) + 10px) 44px 8px;min-height:44px}
+#overlay.group-report-overlay .sheet-head h2{color:#30343b;font-size:18px;font-weight:400;text-align:center}
+#overlay.group-report-overlay .sheet-head button,#groupNoteClose{position:absolute;right:10px;bottom:5px;width:32px;height:32px;border:1px solid #777c83;border-radius:50%;background:transparent;color:#30343b;font-size:23px;font-weight:400;line-height:1;padding:0;display:grid;place-items:center}
+#overlay.group-report-overlay #formBody{padding:0 max(6px,env(safe-area-inset-right)) 0 max(6px,env(safe-area-inset-left));overflow:auto;flex:1;min-height:0}
+.group-report-period{text-align:center;font-size:14px;font-weight:400;margin:4px 0 10px;color:#30343b}
+.group-report-table{border-collapse:collapse;table-layout:fixed;width:100%;color:#30343b;font-size:clamp(12px,3.8vw,16px);font-weight:400;font-variant-numeric:tabular-nums;background:transparent}
+.group-report-table th,.group-report-table td{font-weight:400;text-align:center;vertical-align:middle;border:0;border-bottom:1px solid #c8cbd0;padding:5px 2px;height:31px;overflow-wrap:anywhere;background:transparent}
+.group-report-table th{font-size:12px;white-space:nowrap;position:sticky;top:0;background:#eff0f2;z-index:1}
+.group-note-icon{border:0;background:transparent;color:#30343b;font-size:20px;line-height:1;padding:0;width:28px;height:24px;font-weight:400}
+.group-queued{font-size:11px}
+.group-note-layer{position:fixed;inset:0;z-index:2;background:#20252b55;display:grid;place-items:center;padding:20px}
+.group-note-dialog{background:#eff0f2;color:#30343b;width:min(100%,420px);max-height:80dvh;overflow:auto;border-radius:12px;padding:12px 16px 18px;font-weight:400}
+.group-note-head{position:relative;text-align:center;padding:6px 36px 12px;border-bottom:1px solid #c8cbd0;min-height:42px}
+#groupNoteClose{right:0;bottom:6px}
+#groupNoteText{white-space:pre-wrap;overflow-wrap:anywhere;padding-top:12px;font-size:16px;line-height:1.4}

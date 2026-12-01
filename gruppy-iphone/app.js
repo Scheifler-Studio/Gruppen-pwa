@@ -140,8 +140,8 @@ function showMonthlyReminder(){const now=new Date(),monthKey=`${now.getFullYear(
  // Notification only while the PWA is executing. Closed-app push requires a push service.
  if('Notification'in window&&Notification.permission==='granted'&&document.visibilityState==='visible')try{new Notification('Группы',{body:'Наступило время собирать отчёты',icon:'icon-192.png'})}catch{} }
 const options=(from,to,value)=>Array.from({length:to-from+1},(_,i)=>`<option value="${i+from}" ${Number(value)===i+from?'selected':''}>${i+from}</option>`).join('');
-function openSheet(title,html){$('formTitle').textContent=title;$('formBody').innerHTML=html;$('overlay').hidden=false}
-function closeSheet(){$('overlay').hidden=true;$('formBody').innerHTML=''}
+function openSheet(title,html){$('overlay').classList.remove('group-report-overlay');$('formTitle').textContent=title;$('formBody').innerHTML=html;$('overlay').hidden=false}
+function closeSheet(){$('overlay').hidden=true;$('overlay').classList.remove('group-report-overlay');$('formBody').innerHTML=''}
 function saveOutbox(){localStorage.setItem(OUTBOX_KEY,JSON.stringify(outbox))}
 function saveReportErrors(){localStorage.setItem(REPORT_ERRORS_KEY,JSON.stringify(reportErrors))}
 function reportKey(data){return String(data.memberId)+'|'+String(data.month)}
@@ -289,6 +289,33 @@ async function installAppUpdate(){
  }catch(e){if(status)status.textContent='Не получилось применить обновление: '+e.message}
 }
 
+
+function openGroupReport(){
+ $('groupSettings').hidden=true;
+ const month=$('month').value;
+ if(loadedMonth!==month||interactiveMonth){notice('Отчёты за выбранный месяц ещё не загружены');return;}
+ const ids=Array.from($('members').querySelectorAll('[data-member]'),x=>x.dataset.member);
+ const byId=new Map(members.map(m=>[m.id,m]));
+ const people=ids.map(id=>byId.get(id)).filter(Boolean);
+ const notes=[];
+ const rows=people.map(m=>{
+  const queued=outbox.find(x=>x.data.memberId===m.id&&x.data.month===month);
+  const r=queued?.data||reports.find(x=>x.memberId===m.id&&x.month===month);
+  const cat=r?.category||m.effectiveCategory||m.category||'';
+  const answer=String(r?.answer||'').toLowerCase();
+  const value=!r?'':/^(APV|HPV(?:-(30|60|90))?)$/.test(cat)?(r.hours??''):['yes','ja','да'].includes(answer)?'Да':['no','nein','нет'].includes(answer)?'Нет':'';
+  const note=String(r?.note||'').trim();
+  let info='';if(note){const i=notes.push({name:m.lastName,note})-1;info=`<button type="button" class="group-note-icon" data-note-index="${i}" aria-label="Примечание: ${esc(m.lastName)}">ⓘ</button>`;}
+  return `<tr><td>${esc(m.lastName||'')}</td><td>${esc(cat)}</td><td>${esc(String(value))}${queued?'<span class="group-queued" title="Ожидает отправки">*</span>':''}</td><td>${Number(r?.studies)>0?esc(String(r.studies)):''}</td><td>${info}</td></tr>`;
+ }).join('');
+ openSheet('Группа '+group,`<div class="group-report-period">${esc(monthText(month))}</div><table class="group-report-table"><colgroup><col style="width:37%"><col style="width:19%"><col style="width:22%"><col style="width:13%"><col style="width:9%"></colgroup><thead><tr><th>Фамилия</th><th>Вид</th><th>Часы / Да</th><th>Изуч.</th><th aria-label="Примечание"></th></tr></thead><tbody>${rows}</tbody></table>${people.length?'':'<p class="group-report-period">В группе пока нет участников.</p>'}${outbox.some(x=>x.data.month===month&&byId.has(x.data.memberId))?'<p class="group-report-period">* Ожидает отправки на сервер</p>':''}<div id="groupNoteLayer" class="group-note-layer" hidden><section role="dialog" aria-modal="true" aria-label="Примечание" class="group-note-dialog"><div class="group-note-head"><span id="groupNoteName"></span><button type="button" id="groupNoteClose" aria-label="Закрыть примечание">×</button></div><div id="groupNoteText"></div></section></div>`);
+ $('overlay').classList.add('group-report-overlay');
+ $('formBody').querySelectorAll('[data-note-index]').forEach(b=>b.onclick=()=>{const n=notes[Number(b.dataset.noteIndex)];if(!n)return;$('groupNoteName').textContent=n.name;$('groupNoteText').textContent=n.note;$('groupNoteLayer').hidden=false;$('groupNoteClose').focus();});
+ $('groupNoteClose').onclick=()=>{$('groupNoteLayer').hidden=true};
+ $('groupNoteLayer').onclick=e=>{if(e.target===$('groupNoteLayer'))$('groupNoteLayer').hidden=true};
+}
+$('groupReport').onclick=openGroupReport;
+
 $('groupInfo').onclick=()=>{$('groupSettings').hidden=true;openSheet('Информация о группе',`<div class="about-app"><p><strong>Группа ${esc(group||'—')}</strong></p><p>Количество участников: <strong>${members.length}</strong></p></div>`)};
 $('notifyToggle').onclick=()=>{if(!('Notification'in window)){notice('Уведомления не поддерживаются в этом браузере');return}Notification.requestPermission().then(p=>notice(p==='granted'?'Уведомления разрешены':'Уведомления не разрешены'))};
 let touchStart=null;
@@ -296,7 +323,7 @@ $('members').addEventListener('touchstart',e=>{const row=e.target.closest('[data
 $('members').addEventListener('touchend',e=>{if(loadedMonth!==$('month').value||interactiveMonth||!touchStart||!e.changedTouches.length){touchStart=null;return;}const end=e.changedTouches[0],dx=end.clientX-touchStart.x,dy=end.clientY-touchStart.y,id=touchStart.id;touchStart=null;if(dx<-85&&Math.abs(dy)<50){const m=members.find(x=>x.id===id);if(m)removeMember(m)}},{passive:true});
 $('members').onclick=async e=>{if(e.target.closest('[data-retry-month]')){monthLoadError='';interactiveMonth=$('month').value;startProgress(interactiveMonth);render();refresh();return;}const retry=e.target.closest('[data-retry-contact]');if(retry){const id=retry.dataset.retryContact;contactErrors.delete(id);render();notice('Откройте участника и повторите сохранение');return}const edit=e.target.closest('[data-edit]'),up=e.target.closest('[data-up]'),down=e.target.closest('[data-down]');if(edit&&!reorderMode){const m=members.find(x=>x.id===edit.dataset.edit);if(m)editReport(m);return}if(up||down){const id=up?.dataset.up||down.dataset.down;const sorted=members.slice().sort((a,b)=>{const ai=order.indexOf(a.id),bi=order.indexOf(b.id);return (ai<0?9999:ai)-(bi<0?9999:bi)});const index=sorted.findIndex(m=>m.id===id),next=index+(up?-1:1);if(next<0||next>=sorted.length)return;[sorted[index],sorted[next]]=[sorted[next],sorted[index]];const ids=sorted.map(m=>m.id);try{await phoneCall('phoneReorder',{ids});order=ids;render()}catch(ex){notice(ex.message)}}};
 $('close').onclick=closeSheet;$('overlay').onclick=e=>{if(e.target===$('overlay'))closeSheet()};
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js?v=41',{updateViaCache:'none'}).catch(()=>{});
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js?v=42',{updateViaCache:'none'}).catch(()=>{});
 connectBridge();checkAppUpdate(false);if(settings.token){loadOfflineSnapshot();if(navigator.onLine){flushContactOutbox();refresh()}else notice('Работа без интернета: новые отчёты сохраняются на телефоне.')}else show('login');
 let phoneNetworkRecovery=false;
 function recoverPhoneConnection(){
