@@ -189,7 +189,7 @@ header h1{font-size:30px;line-height:1.2;margin:0;font-weight:750}
 #members .member-row.overdue{background:#fce8ec;border-bottom-color:#f1d0d7}
 #members .member-row .member-details{background:transparent;min-height:50px;padding:7px 13px;gap:10px}
 #members .member-row .member-names{flex:1 1 auto;min-width:0;flex-wrap:nowrap}
-#members .member-row .member-name{font-size:clamp(17px,4.9vw,22px);line-height:1.17;overflow-wrap:normal;word-break:normal;hyphens:none}
+#members .member-row .member-name{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","San Francisco",sans-serif;font-size:clamp(18.3333px,calc(4.9vw + 1.3333px),23.3333px);font-weight:400;line-height:1.17;overflow-wrap:normal;word-break:normal;hyphens:none}
 #members .member-row .member-action{background:#e6e8ed;color:#252b35;border:1px solid #c8cdd4;border-radius:11px;flex:none;width:34px;height:34px;min-width:34px;min-height:34px;display:grid;place-items:center;padding:0}
 #members .member-row .member-action span{font-size:13px;font-weight:900;letter-spacing:0;transform:none;line-height:1}
 #members .member-row .member-action:active{background:#d2d7e0}
@@ -265,3 +265,18 @@ header h1{font-size:30px;line-height:1.2;margin:0;font-weight:750}
 
 /* v39: real elapsed time, not estimated completion. */
 .report-progress{display:flex;align-items:center;justify-content:center;gap:14px;padding:20px 16px;color:#526781;background:#e9eff7;border-bottom:1px solid #d5dfeb;text-align:left}.report-progress strong{display:block;font-size:16px;line-height:1.35;color:#233b56}.report-progress small{display:block;font-size:13px;margin-top:5px;font-variant-numeric:tabular-nums}.progress-watch{display:block;width:48px;height:48px;flex:0 0 48px;color:#3778c4}.progress-watch svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round}.watch-hand{transform-origin:24px 27px;animation:watch-spin 2s linear infinite}.update-wheel{display:inline-block;width:17px;height:17px;border:2px solid #c9d6e5;border-top-color:#367bd0;border-radius:50%;vertical-align:-3px;margin-right:8px;animation:watch-spin .85s linear infinite}.member-reveal{animation:row-reveal .32s cubic-bezier(.2,.8,.2,1) both;animation-delay:var(--reveal-delay,0ms)}@keyframes watch-spin{to{transform:rotate(360deg)}}@keyframes row-reveal{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:translateY(0)}}@media(prefers-reduced-motion:reduce){.member-reveal{animation:none}.watch-hand,.update-wheel{animation:none}}
+
+/* v40: keep rows visible and resolve their report tones without layout gaps. */
+#members .member-row{border-bottom-color:#c5d0dc!important;transition:background-color .42s ease}
+#members .member-row.loading-tone{background:#deedfc}
+#members .member-row.tone-reveal{animation:resolve-tone .48s ease both;animation-delay:var(--reveal-delay,0ms)}
+@keyframes resolve-tone{from{background-color:#deedfc}to{background-color:revert-layer}}
+#members .member-row.reported.tone-reveal{animation-name:resolve-green}
+#members .member-row.waiting.tone-reveal{animation-name:resolve-yellow}
+#members .member-row.overdue.tone-reveal{animation-name:resolve-red}
+@keyframes resolve-green{from{background-color:#deedfc}to{background-color:#e5f7e8}}
+@keyframes resolve-yellow{from{background-color:#deedfc}to{background-color:#fff8d9}}
+@keyframes resolve-red{from{background-color:#deedfc}to{background-color:#fce8ec}}
+.report-progress{max-height:120px;overflow:hidden;opacity:1;transition:opacity .25s ease,max-height .28s ease,padding .28s ease,border-bottom-color .28s}
+.report-progress.closing{max-height:0;opacity:0;padding-top:0;padding-bottom:0;border-bottom-width:0}
+@media(prefers-reduced-motion:reduce){#members .member-row.tone-reveal{animation:none}.report-progress{transition:none}}
