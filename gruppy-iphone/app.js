@@ -23,7 +23,13 @@ function applyPendingContacts(){
   if(member)Object.assign(member,entry.data,{id:entry.memberId});
  }
 }
-function cacheSnapshot(){if(loadedMonth!==$('month').value)return;try{localStorage.setItem(SNAPSHOT_KEY,JSON.stringify({token:settings.token,members,reports,order,group,person,myRole,month:$('month').value,availableMonths,loadedMonth}))}catch{}}
+const MONTH_CACHE_KEY='gruppen-iphone-month-cache-v46';
+function readMonthCache(){try{const d=JSON.parse(localStorage.getItem(MONTH_CACHE_KEY)||'null');if(d&&d.token===settings.token&&d.months&&typeof d.months==='object')return d;}catch{}return {token:settings.token,months:{},latest:null};}
+function writeMonthCache(d){try{localStorage.setItem(MONTH_CACHE_KEY,JSON.stringify(d));}catch(e){console.warn('Monthly cache unavailable',e);}}
+function cacheSnapshot(){if(!settings.token||loadedMonth!==$('month').value)return;const d={token:settings.token,members,reports,order,group,person,myRole,month:loadedMonth,availableMonths,loadedMonth};try{localStorage.setItem(SNAPSHOT_KEY,JSON.stringify(d))}catch{}const c=readMonthCache();if(c.latest&&c.latest.group!==group)c.months={};c.months[loadedMonth]=d;c.latest=d;writeMonthCache(c);}
+function clearMonthCache(){localStorage.removeItem(MONTH_CACHE_KEY);localStorage.removeItem(SNAPSHOT_KEY);}
+const confirmedWrites=new Map();
+function cacheConfirmedReport(data){const c=readMonthCache(),d=c.months[data.month];if(!d)return;d.reports=d.reports.filter(r=>r.memberId!==data.memberId).concat({...data,updatedAt:new Date().toISOString()});if(c.latest?.month===data.month)c.latest=d;writeMonthCache(c);}
 function permanentContactError(err){return /недействител|отозван|не найден|не подтвержден|нет прав|доступ запрещ|некоррект|укажи фамилию|нужны имя|превышен предел|invalid|permission|registration|auth/i.test(String(err?.message||''))}
 async function flushContactOutbox(){
  if(sendingContacts||!settings.token||!contactOutbox.length||!navigator.onLine)return;
@@ -85,8 +91,9 @@ function stopProgress(){clearInterval(loadingClock);loadingClock=null;const el=$
 function updateFeedback(el,message,busy){if(!el)return;el.replaceChildren();if(busy){const span=document.createElement('span');span.className='update-wheel';span.setAttribute('aria-hidden','true');el.append(span)}el.append(document.createTextNode(message));}
 const maxMonth=()=>prevMonth();
 function monthAvailable(m){return /^\d{4}-(0[1-9]|1[0-2])$/.test(m)&&m>='2026-01'&&m<=prevMonth()&&(m===prevMonth()||(availableMonths||[]).includes(m)||outbox.some(x=>x.data.month===m))}
-function selectMonth(m){if(!monthAvailable(m))return; if(m===$('month').value)return;$('month').value=m;reports=[];loadedMonth='';monthLoadError='';reorderMode=false;interactiveMonth=m;startProgress(m);render();refresh();}
-function checkMonthRollover(){const now=prevMonth();if(now!==calendarPeriod){loadGeneration++;resolvedIds=new Set();calendarPeriod=now;closeSheet();$('month').value=now;reports=[];loadedMonth='';interactiveMonth=null;stopProgress();render();refresh()}}
+function activateMonth(m){loadGeneration++;resolvedIds=new Set();interactiveMonth=null;stopProgress();$('month').value=m;reports=[];loadedMonth='';monthLoadError='';reorderMode=false;const cached=loadOfflineSnapshot();if(!cached&&navigator.onLine){interactiveMonth=m;startProgress(m);}render();if(navigator.onLine)refresh();}
+function selectMonth(m){if(!monthAvailable(m)||m===$('month').value)return;activateMonth(m);}
+function checkMonthRollover(){const now=prevMonth();if(now!==calendarPeriod){calendarPeriod=now;closeSheet();activateMonth(now)}}
 const monthText=m=>{const a=/^(\d{4})-(\d{2})$/.exec(m||'');return a?`${a[1]} · ${months[Number(a[2])-1]}`:'—'};
 function statusFor(m){const queued=outbox.find(x=>x.data.memberId===m.id&&x.data.month===$('month').value);if(queued)return {cls:'pending',glyph:'',label:reportErrors[reportKey(queued.data)]?'Ошибка отправки отчёта: '+reportErrors[reportKey(queued.data)]:'Отчёт на телефоне, ожидает подтверждения сервера'};const report=reports.find(x=>x.memberId===m.id);if(report)return {cls:'done',glyph:'✓',label:'Отчёт сохранён'};const now=new Date();const day=now.getDate();const isLatest=$('month').value===prevMonth();if(isLatest&&day>15)return {cls:'late',glyph:'−',label:'Отчёт просрочен'};if(isLatest&&day>10)return {cls:'warn',glyph:'−',label:'Отчёт ожидается'};return {cls:'empty',glyph:'',label:'Нет отчёта'}}
 function updateCalendarIcon(){const now=new Date(),abbr=['ЯНВ','ФЕВ','МАР','АПР','МАЙ','ИЮН','ИЮЛ','АВГ','СЕН','ОКТ','НОЯ','ДЕК'];$('todayMonth').textContent=abbr[now.getMonth()];$('todayDay').textContent=String(now.getDate())}
@@ -130,13 +137,14 @@ async function refresh(){
  if(!settings.token){show('login');return}
  if(refreshing&&activeRefreshGeneration===loadGeneration)return;
  refreshing=true;activeRefreshGeneration=loadGeneration;const seq=++refreshSequence;monthLoadError='';const requestedMonth=$('month').value,gen=loadGeneration,token=settings.token;
- const incremental=interactiveMonth===requestedMonth;
+ const incremental=interactiveMonth===requestedMonth&&loadedMonth!==requestedMonth;
+ const requestStarted=Date.now();
  const current=()=>seq===refreshSequence&&requestedMonth===$('month').value&&gen===loadGeneration&&token===settings.token;
  try{
  const d=await phoneCall('phoneBootstrap',{month:requestedMonth,incremental});
  if(!current())return;
- if(d.status==='pending'){show('pending');$('pendingText').textContent='Ваш код отправлен. В ближайшее время заявка будет рассмотрена.';return}
- if(d.status==='rejected'){interactiveMonth=null;stopProgress();settings.token='';save();show('login');notice('Регистрация отклонена. Обратитесь к секретарю.');return}
+ if(d.status==='pending'){clearMonthCache();interactiveMonth=null;stopProgress();show('pending');$('pendingText').textContent='Ваш код отправлен. В ближайшее время заявка будет рассмотрена.';return}
+ if(d.status==='rejected'){interactiveMonth=null;stopProgress();clearMonthCache();settings.token='';save();show('login');notice('Регистрация отклонена. Обратитесь к секретарю.');return}
  if(d.status!=='approved')throw Error('Нет подтверждения регистрации');
  members=Array.isArray(d.members)?d.members:[];applyPendingContacts();
  availableMonths=Array.isArray(d.availableMonths)?d.availableMonths.filter(m=>/^\d{4}-(0[1-9]|1[0-2])$/.test(m)):null;
@@ -157,9 +165,9 @@ async function refresh(){
   }catch(e){if(!firstError)firstError=e;}}}
   await Promise.all(Array.from({length:Math.min(3,chunks.length)},worker));
   if(!current())return;if(firstError)throw firstError;
- }else{reports=Array.isArray(d.reports)?d.reports.filter(r=>r.month===requestedMonth):[];}
+ }else{const fresh=Array.isArray(d.reports)?d.reports.filter(r=>r.month===requestedMonth):[];const keep=reports.filter(r=>r.month===requestedMonth&&(confirmedWrites.get(reportKey(r))||0)>=requestStarted&&members.some(m=>m.id===r.memberId));reports=fresh.filter(r=>!keep.some(k=>k.memberId===r.memberId)).concat(keep);}
  loadedMonth=requestedMonth;cacheSnapshot();show('active');if(interactiveMonth===requestedMonth){interactiveMonth=null;stopProgress()}render();showMonthlyReminder();flushContactOutbox();flushOutbox();flushReminderAcks();decemberReminder();
- }catch(e){if(!current())return;if(/Регистрация не найдена|Регистрация удалена|доступ отозван|регистрация отклонена/i.test(e.message)){interactiveMonth=null;stopProgress();settings.token='';save();show('login');notice(e.message)}else {if(members.length||!$('active').hidden){monthLoadError='Не удалось загрузить отчёты: '+e.message;show('active');render();notice(monthLoadError)}else notice('Нет связи с сервером QNAP: '+e.message)}}
+ }catch(e){if(!current())return;if(/Регистрация не найдена|Регистрация удалена|доступ отозван|регистрация отклонена/i.test(e.message)){interactiveMonth=null;stopProgress();clearMonthCache();settings.token='';save();show('login');notice(e.message)}else {if(loadedMonth===requestedMonth&&!incremental&&interactiveMonth!==requestedMonth){console.warn('Background sync failed',e);return;}if(members.length||!$('active').hidden){monthLoadError='Не удалось загрузить отчёты: '+e.message;show('active');render();notice(monthLoadError)}else notice('Нет связи с сервером QNAP: '+e.message)}}
  finally{if(current()&&interactiveMonth===requestedMonth){interactiveMonth=null;stopProgress();if(!$('active').hidden)render()}if(seq===refreshSequence){refreshing=false;if(requestedMonth!==$('month').value&&settings.token)refresh()}}
 }
 function showMonthlyReminder(){const now=new Date(),monthKey=`${now.getFullYear()}-${now.getMonth()+1}`;if(now.getDate()!==1||now.getHours()<10)return;
@@ -199,7 +207,7 @@ async function flushOutbox(){
     const result=await phoneCall('phoneReport',entry.data);
     if(!result||result.ok!==true)throw Error('Сервер не подтвердил сохранение отчёта');
     outbox=outbox.filter(x=>x.id!==entry.id);
-    saveOutbox();delete reportErrors[key];saveReportErrors();lastSendErrorAt=0;
+    saveOutbox();confirmedWrites.set(key,Date.now());cacheConfirmedReport(entry.data);delete reportErrors[key];saveReportErrors();lastSendErrorAt=0;
     if(entry.data.month===$('month').value&&!outbox.some(x=>x.data.memberId===entry.data.memberId&&x.data.month===entry.data.month)){
      reports=reports.filter(r=>r.memberId!==entry.data.memberId);
      reports.push({...entry.data,updatedAt:new Date().toISOString()});
@@ -224,11 +232,13 @@ async function flushOutbox(){
 function loadOfflineSnapshot(){
  if(!settings.token)return false;
  try{
-  const d=JSON.parse(localStorage.getItem(SNAPSHOT_KEY)||'null');
+  const c=readMonthCache();const legacy=JSON.parse(localStorage.getItem(SNAPSHOT_KEY)||'null');
+  if(legacy&&legacy.token===settings.token&&Array.isArray(legacy.members)&&Array.isArray(legacy.reports)&&legacy.month&&(legacy.loadedMonth??legacy.month)===legacy.month&&!c.months[legacy.month]){c.months[legacy.month]=legacy;if(!c.latest)c.latest=legacy;writeMonthCache(c);}
+  const target=$('month').value,d=c.months[target]||c.latest;
   if(!d||d.token!==settings.token||!Array.isArray(d.members))return false;
-  members=d.members;availableMonths=Array.isArray(d.availableMonths)?d.availableMonths:null;loadedMonth=(d.loadedMonth===undefined?d.month:d.loadedMonth)===$('month').value?$('month').value:'';reports=loadedMonth&&Array.isArray(d.reports)?d.reports.filter(r=>r.month===loadedMonth):[];
+  members=d.members;availableMonths=Array.from(new Set([...(c.latest?.availableMonths||[]),...(d.availableMonths||[]),...Object.keys(c.months)]));loadedMonth=c.months[target]&&Array.isArray(d.reports)?target:'';reports=loadedMonth?d.reports.filter(r=>r.month===loadedMonth):[];
   order=Array.isArray(d.order)?d.order:[];group=d.group||'';person=d.person||'';myRole=d.myRole||'';
-  applyPendingContacts();show('active');render();decemberReminder();return true;
+  applyPendingContacts();show('active');render();decemberReminder();return loadedMonth===target;
  }catch{return false}
 }
 
@@ -352,8 +362,8 @@ $('members').addEventListener('touchstart',e=>{const row=e.target.closest('[data
 $('members').addEventListener('touchend',e=>{if(loadedMonth!==$('month').value||interactiveMonth||!touchStart||!e.changedTouches.length){touchStart=null;return;}const end=e.changedTouches[0],dx=end.clientX-touchStart.x,dy=end.clientY-touchStart.y,id=touchStart.id;touchStart=null;if(dx<-85&&Math.abs(dy)<50){const m=members.find(x=>x.id===id);if(m)removeMember(m)}},{passive:true});
 $('members').onclick=async e=>{if(e.target.closest('[data-retry-month]')){monthLoadError='';interactiveMonth=$('month').value;startProgress(interactiveMonth);render();refresh();return;}const retry=e.target.closest('[data-retry-contact]');if(retry){const id=retry.dataset.retryContact;contactErrors.delete(id);render();notice('Откройте участника и повторите сохранение');return}const edit=e.target.closest('[data-edit]'),up=e.target.closest('[data-up]'),down=e.target.closest('[data-down]');if(edit&&!reorderMode){const m=members.find(x=>x.id===edit.dataset.edit);if(m)editReport(m);return}if(up||down){const id=up?.dataset.up||down.dataset.down;const sorted=members.slice().sort((a,b)=>{const ai=order.indexOf(a.id),bi=order.indexOf(b.id);return (ai<0?9999:ai)-(bi<0?9999:bi)});const index=sorted.findIndex(m=>m.id===id),next=index+(up?-1:1);if(next<0||next>=sorted.length)return;[sorted[index],sorted[next]]=[sorted[next],sorted[index]];const ids=sorted.map(m=>m.id);try{await phoneCall('phoneReorder',{ids});order=ids;render()}catch(ex){notice(ex.message)}}};
 $('close').onclick=closeSheet;$('overlay').onclick=e=>{if(e.target===$('overlay'))closeSheet()};
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js?v=44',{updateViaCache:'none'}).catch(()=>{});
-connectBridge();checkAppUpdate(false);if(settings.token){loadOfflineSnapshot();if(navigator.onLine){interactiveMonth=$('month').value;startProgress(interactiveMonth);render();flushContactOutbox();refresh()}else notice('Работа без интернета: новые отчёты сохраняются на телефоне.')}else show('login');
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js?v=46',{updateViaCache:'none'}).catch(()=>{});
+connectBridge();checkAppUpdate(false);if(settings.token){const cached=loadOfflineSnapshot();if(navigator.onLine){if(!cached){interactiveMonth=$('month').value;startProgress(interactiveMonth);render();}flushContactOutbox();refresh()}else notice('Работа без интернета: новые отчёты сохраняются на телефоне.')}else show('login');
 let phoneNetworkRecovery=false;
 function recoverPhoneConnection(){
  if(phoneNetworkRecovery||!navigator.onLine)return;
@@ -362,7 +372,7 @@ function recoverPhoneConnection(){
  setTimeout(()=>{phoneNetworkRecovery=false;if(settings.token){refresh();flushOutbox();flushContactOutbox();flushReminderAcks()}},1800);
 }
 window.addEventListener('online',()=>{notice('Соединение восстановлено. Синхронизируем данные…');recoverPhoneConnection()});
-setInterval(()=>{if(settings.token&&!document.hidden&&$('overlay').hidden&&navigator.onLine){if(contactOutbox.length&&(!contactSendFailedAt||Date.now()-contactSendFailedAt>60000))flushContactOutbox();if(outbox.length){if(!lastSendErrorAt||Date.now()-lastSendErrorAt>60000)flushOutbox()}else if(!contactOutbox.length)refresh()}},30000);
+setInterval(()=>{if(settings.token&&!document.hidden&&$('overlay').hidden&&navigator.onLine){if(contactOutbox.length&&(!contactSendFailedAt||Date.now()-contactSendFailedAt>60000))flushContactOutbox();if(outbox.length){if(!lastSendErrorAt||Date.now()-lastSendErrorAt>60000)flushOutbox()}else if(!contactOutbox.length&&$('month').value===prevMonth())refresh()}},120000);
 setInterval(()=>{if(settings.token&&!document.hidden&&!$('active').hidden){checkMonthRollover();showMonthlyReminder();decemberReminder();flushReminderAcks()}},60000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkMonthRollover();decemberReminder();flushReminderAcks();checkAppUpdate(false);if(settings.token&&navigator.onLine){refresh();flushOutbox();flushContactOutbox()}}});
 
