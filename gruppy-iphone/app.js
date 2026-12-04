@@ -1,7 +1,7 @@
 "use strict";
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 const KEY='gruppen-duo-iphone';let settings=JSON.parse(localStorage.getItem(KEY)||'{}'),members=[],reports=[],order=[],group='',person='',myRole='';
-let reorderMode=false,requesting=false,refreshing=false,pendingTimer=null,reminderTimer=null;const OUTBOX_KEY='gruppen-iphone-report-outbox-v20';let outbox=[];try{outbox=JSON.parse(localStorage.getItem(OUTBOX_KEY)||'[]');if(!Array.isArray(outbox))outbox=[]}catch{outbox=[]}let sendingOutbox=false;const REPORT_ERRORS_KEY='gruppen-iphone-report-errors-v34';let reportErrors={};try{reportErrors=JSON.parse(localStorage.getItem(REPORT_ERRORS_KEY)||'{}')||{}}catch{reportErrors={}};const SNAPSHOT_KEY='gruppen-iphone-bootstrap-cache-v31';let lastSendErrorAt=0;
+let reorderMode=false,requesting=false,refreshing=false,pendingTimer=null,reminderTimer=null;const OUTBOX_KEY='gruppen-iphone-report-outbox-v20';let outbox=[];try{outbox=JSON.parse(localStorage.getItem(OUTBOX_KEY)||'[]');if(!Array.isArray(outbox))outbox=[]}catch{outbox=[]}let sendingOutbox=false, activeReportId=null, hiddenSince=0;const REPORT_ERRORS_KEY='gruppen-iphone-report-errors-v34';let reportErrors={};try{reportErrors=JSON.parse(localStorage.getItem(REPORT_ERRORS_KEY)||'{}')||{}}catch{reportErrors={}};const SNAPSHOT_KEY='gruppen-iphone-bootstrap-cache-v31';let lastSendErrorAt=0;
 // Contact edits are optimistic and stored separately from the existing report outbox.
 // Multiple members may be edited while an earlier change is awaiting a server response.
 const CONTACT_OUTBOX_KEY='gruppen-iphone-contacts-outbox-v33';
@@ -141,7 +141,7 @@ async function refresh(){
  const requestStarted=Date.now();
  const current=()=>seq===refreshSequence&&requestedMonth===$('month').value&&gen===loadGeneration&&token===settings.token;
  try{
- const d=await phoneCall('phoneBootstrap',{month:requestedMonth,incremental});
+ const d=await phoneCall('phoneBootstrap',{month:requestedMonth,incremental:false});
  if(!current())return;
  if(d.status==='pending'){clearMonthCache();interactiveMonth=null;stopProgress();show('pending');$('pendingText').textContent='Ваш код отправлен. В ближайшее время заявка будет рассмотрена.';return}
  if(d.status==='rejected'){interactiveMonth=null;stopProgress();clearMonthCache();settings.token='';save();show('login');notice('Регистрация отклонена. Обратитесь к секретарю.');return}
@@ -184,7 +184,7 @@ function saveReportErrors(){localStorage.setItem(REPORT_ERRORS_KEY,JSON.stringif
 function reportKey(data){return String(data.memberId)+'|'+String(data.month)}
 function reportSyncIndicator(m){
  const entry=outbox.find(x=>x.data.memberId===m.id&&x.data.month===$('month').value);
- if(entry){const error=reportErrors[reportKey(entry.data)];return `<span class="report-sync ${error?'is-error':'is-sending'}" role="status" title="${esc(error||'Отчёт ждёт подтверждения сервера')}">${error?'!':'<span class="report-spinner"></span>'}</span>`}
+ if(entry){const error=reportErrors[reportKey(entry.data)],busy=activeReportId===entry.id;return `<span class="report-sync ${error?'is-error':busy?'is-sending':'is-waiting'}" role="status" title="${esc(error||(busy?'Отправляется':'Сохранено на телефоне, ожидает отправки'))}">${error?'!':busy?'<span class="report-spinner"></span>':'◷'}</span>`}
  const stamp=reportSuccess.get(reportKey({memberId:m.id,month:$('month').value}));
  if(stamp&&Date.now()-stamp<5000)return '<span class="report-sync is-success" role="status" title="Отчёт подтверждён сервером">✓</span>';
  return '';
@@ -204,7 +204,9 @@ async function flushOutbox(){
    // A server validation error is not a network issue. Keep data until corrected.
    if(reportErrors[key])continue;
    try{
+    activeReportId=entry.id;render();
     const result=await phoneCall('phoneReport',entry.data);
+    activeReportId=null;
     if(!result||result.ok!==true)throw Error('Сервер не подтвердил сохранение отчёта');
     outbox=outbox.filter(x=>x.id!==entry.id);
     saveOutbox();confirmedWrites.set(key,Date.now());cacheConfirmedReport(entry.data);delete reportErrors[key];saveReportErrors();lastSendErrorAt=0;
@@ -216,7 +218,7 @@ async function flushOutbox(){
     reportSuccess.set(key,Date.now());render();
     setTimeout(()=>{if(Date.now()-(reportSuccess.get(key)||0)>=4900){reportSuccess.delete(key);render()}},5100);
    }catch(err){
-    const msg=String(err?.message||'Неизвестная ошибка');
+    activeReportId=null;const msg=String(err?.message||'Неизвестная ошибка');
     if(rejectedReportError(err)){
      reportErrors[key]=msg;saveReportErrors();entry.failed=true;saveOutbox();render();
      notice('Отчёт не принят сервером: '+msg+'. Откройте отчёт участника и исправьте данные.');
@@ -227,7 +229,7 @@ async function flushOutbox(){
     break;
    }
   }
- }finally{sendingOutbox=false}
+ }finally{sendingOutbox=false;activeReportId=null;render()}
 }
 function loadOfflineSnapshot(){
  if(!settings.token)return false;
@@ -254,7 +256,7 @@ function memberFormHtml(m){
  const val=k=>esc(m?.[k]||'');
  return `<form id="contactForm" class="contact-form"><div class="contact-name-row"><label>Имя<input required name="firstName" maxlength="120" value="${val('firstName')}"></label><label>Фамилия<input required name="lastName" maxlength="120" value="${val('lastName')}"></label></div>${!m?`<label>Вид служения<select name="category"><option value="">Выбрать</option>${serviceTypes.map(x=>`<option value="${x}">${x}</option>`).join('')}</select></label>`:''}<p class="hint">Группа ${esc(group)}. Назначения изменяет секретарь.</p><div id="error" class="error" hidden></div><button class="primary" type="submit">Сохранить</button></form>`;
 }
-function editMemberContact(m=null){$('groupSettings').hidden=true;openSheet(m?'Редактировать участника':'Новый участник',memberFormHtml(m));
+function editMemberContact(m=null){closeSettings();openSheet(m?'Редактировать участника':'Новый участник',memberFormHtml(m));
  $('contactForm').onsubmit=e=>{e.preventDefault();const f=e.currentTarget,btn=f.querySelector('[type=submit]');if(btn.disabled)return;const data={};for(const k of contactFields)data[k]=f.elements[k].value.trim();if(!m)data.category=f.elements.category.value;
  if(!data.firstName||!data.lastName){$('error').hidden=false;$('error').textContent='Укажи фамилию и имя';return}
  if(!m&&!serviceTypes.includes(data.category)){$('error').hidden=false;$('error').textContent='Выбери вид служения';return}
@@ -276,7 +278,7 @@ function viewMember(m){const fields=[['Имя',m.firstName],['Фамилия',m.
  openSheet('Информация об участнике',`<div class="contact-view">${fields.map(([label,value])=>`<div><span>${esc(label)}</span><strong>${esc(value||'—')}</strong></div>`).join('')}</div><div class="contact-actions"><button type="button" id="contactClose">Закрыть</button><button type="button" id="contactEdit" class="primary">Изменить</button></div>`);
  $('contactClose').onclick=closeSheet;$('contactEdit').onclick=()=>editMemberContact(m);
 }
-function chooseMember(mode){$('groupSettings').hidden=true;openSheet(mode==='view'?'Информация об участниках':'Редактировать',`<div class="contact-choices">${members.slice().sort((a,b)=>String(a.lastName||'').localeCompare(String(b.lastName||''),'ru')).map(m=>`<button type="button" data-contact-id="${esc(m.id)}">${esc(m.lastName)} ${esc(m.firstName)}</button>`).join('')}</div>`);
+function chooseMember(mode){closeSettings();openSheet(mode==='view'?'Информация об участниках':'Редактировать',`<div class="contact-choices">${members.slice().sort((a,b)=>String(a.lastName||'').localeCompare(String(b.lastName||''),'ru')).map(m=>`<button type="button" data-contact-id="${esc(m.id)}">${esc(m.lastName)} ${esc(m.firstName)}</button>`).join('')}</div>`);
  $('formBody').onclick=e=>{const b=e.target.closest('[data-contact-id]');if(!b)return;const m=members.find(x=>x.id===b.dataset.contactId);if(m)(mode==='view'?viewMember(m):editMemberContact(m))};
 }
 
@@ -299,24 +301,27 @@ const digits=Array.from(document.querySelectorAll('.code-digit')),joinedCode=$('
 function setDigits(text,start=0){const numbers=String(text||'').replace(/\D/g,'');if(!numbers)return;for(let i=0;i<numbers.length&&start+i<4;i++)digits[start+i].value=numbers[i];joinedCode.value=digits.map(x=>x.value).join('');digits[Math.min(start+numbers.length,3)].focus()}
 digits.forEach((field,i)=>{field.addEventListener('input',()=>{const v=field.value.replace(/\D/g,'');field.value='';setDigits(v,i);if(!v)joinedCode.value=digits.map(x=>x.value).join('')});field.addEventListener('paste',e=>{const v=e.clipboardData?.getData('text')||'';if(/\d/.test(v)){e.preventDefault();setDigits(v,i)}});field.addEventListener('keydown',e=>{if(e.key==='Backspace'){if(field.value)field.value='';else if(i>0){digits[i-1].value='';digits[i-1].focus()}joinedCode.value=digits.map(x=>x.value).join('');e.preventDefault()}else if(e.key==='ArrowLeft'&&i>0){e.preventDefault();digits[i-1].focus()}else if(e.key==='ArrowRight'&&i<3){e.preventDefault();digits[i+1].focus()}});field.addEventListener('focus',()=>field.select())});
 $('loginForm').onsubmit=async e=>{e.preventDefault();if(requesting)return;const code=digits.map(x=>x.value).join('');if(!/^\d{4}$/.test(code)){notice('Введите все четыре цифры кода');digits.find(x=>!x.value)?.focus();return}requesting=true;const btn=$('loginForm').querySelector('button');btn.disabled=true;show('pending');$('pendingText').textContent='Отправляем ваш код…';try{const a=await phoneCall('phoneRegister',{code});settings.token=a.token;save();$('pendingText').textContent='Ваш код отправлен. В ближайшее время заявка будет рассмотрена.';refresh()}catch(ex){show('login');notice(ex.message)}finally{requesting=false;btn.disabled=false}};
-$('refreshReports').onclick=()=>{$('groupSettings').hidden=true;interactiveMonth=$('month').value;startProgress(interactiveMonth);render();refresh()};$('check').onclick=refresh;$('calendarToggle').onclick=()=>{$('monthPanel').hidden=!$('monthPanel').hidden;$('groupSettings').hidden=true;if(!$('monthPanel').hidden&&availableMonths===null){notice('Получаем список отчётных месяцев…');refresh()}};
+$('refreshReports').onclick=()=>{closeSettings();interactiveMonth=$('month').value;startProgress(interactiveMonth);render();refresh()};$('check').onclick=refresh;$('calendarToggle').onclick=()=>{$('monthPanel').hidden=!$('monthPanel').hidden;closeSettings();if(!$('monthPanel').hidden&&availableMonths===null){notice('Получаем список отчётных месяцев…');refresh()}};
 $('monthChoices').onclick=e=>{const b=e.target.closest('[data-period]');if(!b||b.disabled||!monthAvailable(b.dataset.period))return;$('monthPanel').hidden=true;selectMonth(b.dataset.period)};
-$('gear').onclick=()=>{$('groupSettings').hidden=!$('groupSettings').hidden;$('monthPanel').hidden=true};
+function closeSettings(){$('settingsLayer').hidden=true;$('gear').setAttribute('aria-expanded','false')}
+$('gear').onclick=()=>{$('monthPanel').hidden=true;$('settingsLayer').hidden=!$('settingsLayer').hidden;$('gear').setAttribute('aria-expanded',String(!$('settingsLayer').hidden))};
+$('settingsLayer').onclick=e=>{if(e.target===$('settingsLayer'))closeSettings()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('settingsLayer').hidden)closeSettings()});
 $('addMember').onclick=addMember;
-$('editContacts').onclick=()=>chooseMember('edit');$('viewContacts').onclick=()=>chooseMember('view');$('reorderToggle').onclick=()=>{reorderMode=!reorderMode;$('reorderToggle').textContent=reorderMode?'Завершить изменение порядка':'Изменить порядок участников';$('groupSettings').hidden=true;render()};
-$('aboutApp').onclick=()=>{$('groupSettings').hidden=true;openSheet('О программе',`<div class="about-app"><strong>Группы</strong><p>Установленная версия: <b>${esc(APP_VERSION)}</b></p><p id="updateStatus">Проверка обновлений ещё не выполнялась</p><button class="secondary-action" id="checkUpdate" type="button">Проверить обновление</button><button class="primary" id="installUpdate" type="button" hidden>Обновить программу</button></div>`);$('checkUpdate').onclick=()=>checkAppUpdate(true);$('installUpdate').onclick=installAppUpdate;checkAppUpdate(false)};
+$('editContacts').onclick=()=>chooseMember('edit');$('viewContacts').onclick=()=>chooseMember('view');$('reorderToggle').onclick=()=>{reorderMode=!reorderMode;$('reorderToggle').textContent=reorderMode?'Завершить изменение порядка':'Изменить порядок участников';closeSettings();render()};
+$('aboutApp').onclick=()=>{closeSettings();openSheet('О программе',`<div class="about-app"><p id="updateStatus">Версия ${esc(APP_VERSION)}</p><button class="primary" id="installUpdate" type="button" hidden>Обновить программу</button></div>`);$('installUpdate').onclick=installAppUpdate;checkAppUpdate(false)};
 let newAvailableVersion='';
 async function checkAppUpdate(interactive=false){
  const status=$('updateStatus'),button=$('installUpdate');
- updateFeedback(status,'Проверяем наличие обновлений…',true);
+ if(interactive)updateFeedback(status,'Проверяем наличие обновлений…',true);
  try{
   const url=new URL('version.json',location.href);url.searchParams.set('t',String(Date.now()));
   const res=await fetch(url.href,{cache:'no-store'});if(!res.ok)throw Error('HTTP '+res.status);
   const manifest=await res.json();const next=String(manifest.version||'');if(!/^\d+(?:\.\d+)*$/.test(next))throw Error('Некорректный номер версии');
   newAvailableVersion=next.split('.').map(Number).reduce((v,n)=>v*1000+n,0)>APP_VERSION.split('.').map(Number).reduce((v,n)=>v*1000+n,0)?next:'';
-  if(status)status.textContent=newAvailableVersion?'Доступна новая версия: '+newAvailableVersion:'Установлена актуальная версия '+APP_VERSION;
+  if(status)status.textContent=newAvailableVersion?'Доступна новая версия: '+newAvailableVersion:'Актуальная версия '+APP_VERSION;
   if(button)button.hidden=!newAvailableVersion;
- }catch(err){if(status)status.textContent='Не удалось проверить обновления: '+err.message;else if(interactive)notice('Не удалось проверить обновление: '+err.message)}
+ }catch(err){if(status)status.textContent='Версия '+APP_VERSION+' — проверка недоступна';else if(interactive)notice('Не удалось проверить обновление: '+err.message)}
 }
 async function installAppUpdate(){
  const status=$('updateStatus');updateFeedback(status,'Загружаем обновление…',true);
@@ -330,12 +335,16 @@ async function installAppUpdate(){
 
 
 function openGroupReport(){
- $('groupSettings').hidden=true;
+ closeSettings();
  const month=$('month').value;
  if(loadedMonth!==month||interactiveMonth){notice('Отчёты за выбранный месяц ещё не загружены');return;}
  const ids=Array.from($('members').querySelectorAll('[data-member]'),x=>x.dataset.member);
  const byId=new Map(members.map(m=>[m.id,m]));
- const people=ids.map(id=>byId.get(id)).filter(Boolean);
+ const reportFor=m=>outbox.find(x=>x.data.memberId===m.id&&x.data.month===month)?.data||reports.find(x=>x.memberId===m.id&&x.month===month);
+ const categoryFor=m=>reportFor(m)?.category||m.effectiveCategory||m.category||'';
+ const rank=c=>c==='APV'?0:/^HPV(?:-(30|60|90))?$/.test(c)?1:c==='V'?2:c==='UV'?3:4;
+ const collator=new Intl.Collator('ru',{sensitivity:'base'});
+ const people=ids.map(id=>byId.get(id)).filter(Boolean).sort((a,b)=>rank(categoryFor(a))-rank(categoryFor(b))||collator.compare(a.lastName||'',b.lastName||'')||collator.compare(a.firstName||'',b.firstName||''));
  const notes=[];
  const rows=people.map(m=>{
   const queued=outbox.find(x=>x.data.memberId===m.id&&x.data.month===month);
@@ -355,15 +364,15 @@ function openGroupReport(){
 }
 $('groupReport').onclick=openGroupReport;
 
-$('groupInfo').onclick=()=>{$('groupSettings').hidden=true;openSheet('Информация о группе',`<div class="about-app"><p><strong>Группа ${esc(group||'—')}</strong></p><p>Количество участников: <strong>${members.length}</strong></p></div>`)};
+$('groupInfo').onclick=()=>{closeSettings();openSheet('Информация о группе',`<div class="about-app"><p><strong>Группа ${esc(group||'—')}</strong></p><p>Количество участников: <strong>${members.length}</strong></p></div>`)};
 $('notifyToggle').onclick=()=>{if(!('Notification'in window)){notice('Уведомления не поддерживаются в этом браузере');return}Notification.requestPermission().then(p=>notice(p==='granted'?'Уведомления разрешены':'Уведомления не разрешены'))};
 let touchStart=null;
 $('members').addEventListener('touchstart',e=>{const row=e.target.closest('[data-member]');if(row&&e.touches.length===1)touchStart={id:row.dataset.member,x:e.touches[0].clientX,y:e.touches[0].clientY}},{passive:true});
 $('members').addEventListener('touchend',e=>{if(loadedMonth!==$('month').value||interactiveMonth||!touchStart||!e.changedTouches.length){touchStart=null;return;}const end=e.changedTouches[0],dx=end.clientX-touchStart.x,dy=end.clientY-touchStart.y,id=touchStart.id;touchStart=null;if(dx<-85&&Math.abs(dy)<50){const m=members.find(x=>x.id===id);if(m)removeMember(m)}},{passive:true});
 $('members').onclick=async e=>{if(e.target.closest('[data-retry-month]')){monthLoadError='';interactiveMonth=$('month').value;startProgress(interactiveMonth);render();refresh();return;}const retry=e.target.closest('[data-retry-contact]');if(retry){const id=retry.dataset.retryContact;contactErrors.delete(id);render();notice('Откройте участника и повторите сохранение');return}const edit=e.target.closest('[data-edit]'),up=e.target.closest('[data-up]'),down=e.target.closest('[data-down]');if(edit&&!reorderMode){const m=members.find(x=>x.id===edit.dataset.edit);if(m)editReport(m);return}if(up||down){const id=up?.dataset.up||down.dataset.down;const sorted=members.slice().sort((a,b)=>{const ai=order.indexOf(a.id),bi=order.indexOf(b.id);return (ai<0?9999:ai)-(bi<0?9999:bi)});const index=sorted.findIndex(m=>m.id===id),next=index+(up?-1:1);if(next<0||next>=sorted.length)return;[sorted[index],sorted[next]]=[sorted[next],sorted[index]];const ids=sorted.map(m=>m.id);try{await phoneCall('phoneReorder',{ids});order=ids;render()}catch(ex){notice(ex.message)}}};
 $('close').onclick=closeSheet;$('overlay').onclick=e=>{if(e.target===$('overlay'))closeSheet()};
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js?v=46',{updateViaCache:'none'}).catch(()=>{});
-connectBridge();checkAppUpdate(false);if(settings.token){const cached=loadOfflineSnapshot();if(navigator.onLine){if(!cached){interactiveMonth=$('month').value;startProgress(interactiveMonth);render();}flushContactOutbox();refresh()}else notice('Работа без интернета: новые отчёты сохраняются на телефоне.')}else show('login');
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js?v=48',{updateViaCache:'none'}).catch(()=>{});
+connectBridge();checkAppUpdate(false);if(settings.token){const cached=loadOfflineSnapshot();if(navigator.onLine){if(!cached){interactiveMonth=$('month').value;startProgress(interactiveMonth);render();}flushOutbox();flushContactOutbox();refresh()}else notice('Работа без интернета: новые отчёты сохраняются на телефоне.')}else show('login');
 let phoneNetworkRecovery=false;
 function recoverPhoneConnection(){
  if(phoneNetworkRecovery||!navigator.onLine)return;
@@ -374,7 +383,9 @@ function recoverPhoneConnection(){
 window.addEventListener('online',()=>{notice('Соединение восстановлено. Синхронизируем данные…');recoverPhoneConnection()});
 setInterval(()=>{if(settings.token&&!document.hidden&&$('overlay').hidden&&navigator.onLine){if(contactOutbox.length&&(!contactSendFailedAt||Date.now()-contactSendFailedAt>60000))flushContactOutbox();if(outbox.length){if(!lastSendErrorAt||Date.now()-lastSendErrorAt>60000)flushOutbox()}else if(!contactOutbox.length&&$('month').value===prevMonth())refresh()}},120000);
 setInterval(()=>{if(settings.token&&!document.hidden&&!$('active').hidden){checkMonthRollover();showMonthlyReminder();decemberReminder();flushReminderAcks()}},60000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkMonthRollover();decemberReminder();flushReminderAcks();checkAppUpdate(false);if(settings.token&&navigator.onLine){refresh();flushOutbox();flushContactOutbox()}}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){hiddenSince=Date.now();return;}checkMonthRollover();decemberReminder();checkAppUpdate(false);if(settings.token&&navigator.onLine){if(hiddenSince&&Date.now()-hiddenSince>5000&&sendingOutbox){recoverPhoneConnection();}else{flushOutbox();flushContactOutbox();refresh();flushReminderAcks();}}hiddenSince=0;});
+window.addEventListener('pageshow',()=>{if(settings.token&&navigator.onLine)flushOutbox()});
+setInterval(()=>{if(settings.token&&!document.hidden&&navigator.onLine&&outbox.length&&!sendingOutbox&&Date.now()-lastSendErrorAt>10000)flushOutbox()},10000);
 
 function haptic(){if(settings.haptic!==false&&typeof navigator.vibrate==='function'){try{navigator.vibrate(12)}catch{}}}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&!b.disabled)haptic()},true);

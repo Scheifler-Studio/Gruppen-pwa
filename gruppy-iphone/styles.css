@@ -314,3 +314,13 @@ header h1{font-size:30px;line-height:1.2;margin:0;font-weight:750}
 #members .member-row.tone-reveal .member-name{animation:resolve-name-color .48s ease both}
 @keyframes resolve-name-color{from{color:#bdc6cf}}
 @media(prefers-reduced-motion:reduce){#members .member-row.tone-reveal .member-name{animation:none}}
+
+.report-sync.is-waiting{color:#a67b36;font-weight:400;font-size:19px}
+
+/* v48 — bottom settings sheet, no layout shift or trailing separator */
+.settings-layer{position:fixed;inset:0;z-index:30;background:#12223895;display:flex;align-items:flex-end;justify-content:center;}
+.settings-layer .group-settings{position:relative;top:auto;width:100%;max-width:650px;max-height:94dvh;margin:0;padding:0 18px env(safe-area-inset-bottom);border:0;border-radius:22px 22px 0 0;background:#fff;overflow:auto;box-shadow:none;animation:settings-rise48 .28s ease-out both;overscroll-behavior:contain;}
+.settings-layer .group-settings button{display:block;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;font-size:calc(18px + 2pt);font-weight:400;line-height:1.2;padding:12px 5px;border-bottom:1px solid #dbe2e9;}
+.settings-layer .group-settings button:last-child{border-bottom:0;}
+@keyframes settings-rise48{from{transform:translateY(100%)}to{transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.settings-layer .group-settings{animation:none}}
